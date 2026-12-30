@@ -1,0 +1,6 @@
+{
+  "name": "TownCut",
+  "description": "AI video studio for creating Roblox 'In This Town' YouTube Shorts and stories with scripts, voiceovers, animated scenes, and video export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

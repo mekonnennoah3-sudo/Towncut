@@ -1,0 +1,162 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.uid is string
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.uid.size() > 0
+        && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 80
+        && data.email is string
+        && data.email.size() <= 200
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.provider in ['google.com', 'apple.com', 'password']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEpisode(data, userId, episodeId) {
+      return data.id is string
+        && data.id == episodeId
+        && data.id.size() > 0
+        && data.id.size() <= 128
+        && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.ownerId.size() > 0
+        && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.townRule is string
+        && data.townRule.size() <= 400
+        && data.premise is string
+        && data.premise.size() <= 500
+        && data.tone is string
+        && data.tone.size() <= 80
+        && data.format in ['9:16', '16:9']
+        && data.musicMood in ['suspense', 'mystery', 'emotional', 'upbeat', 'dramatic', 'none']
+        && (data.musicVolume is int || data.musicVolume is float)
+        && data.musicVolume >= 0
+        && data.musicVolume <= 1
+        && data.voiceName in ['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr']
+        && data.voiceStyle is string
+        && data.voiceStyle.size() <= 240
+        && data.captionStyle in ['single_yellow', 'bold_yellow', 'creator_orange', 'clean_white', 'neon_mint']
+        && data.characters is list
+        && data.characters.size() <= 16
+        && (data.characters.size() == 0 || data.characters[0] is map)
+        && data.scenes is list
+        && data.scenes.size() <= 20
+        && (data.scenes.size() == 0 || data.scenes[0] is map)
+        && data.youtubeKit is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Private creator profile (strict PII isolation: owner read/write only, no list)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && incoming().keys().hasAll(['uid', 'displayName', 'email', 'provider', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'provider', 'createdAt', 'updatedAt'])
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt']);
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      // Owner-only synced episodes subcollection
+      match /episodes/{episodeId} {
+        allow get: if isValidId(userId) && isValidId(episodeId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidId(episodeId)
+          && isOwner(userId)
+          && incoming().keys().hasAll([
+            'id', 'ownerId', 'title', 'townRule', 'premise', 'tone',
+            'format', 'musicMood', 'musicVolume', 'voiceName', 'voiceStyle',
+            'captionStyle', 'characters', 'scenes', 'youtubeKit',
+            'createdAt', 'updatedAt'
+          ])
+          && incoming().keys().hasOnly([
+            'id', 'ownerId', 'title', 'townRule', 'premise', 'tone',
+            'format', 'musicMood', 'musicVolume', 'voiceName', 'voiceStyle',
+            'captionStyle', 'characters', 'scenes', 'youtubeKit',
+            'createdAt', 'updatedAt'
+          ])
+          && isValidEpisode(incoming(), userId, episodeId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerified()
+          && isValidId(userId)
+          && isValidId(episodeId)
+          && isOwner(userId)
+          && isValidEpisode(incoming(), userId, episodeId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'townRule', 'premise', 'tone', 'format',
+            'musicMood', 'musicVolume', 'voiceName', 'voiceStyle',
+            'captionStyle', 'characters', 'scenes', 'youtubeKit', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(userId) && isValidId(episodeId) && isOwner(userId);
+      }
+    }
+  }
+}
